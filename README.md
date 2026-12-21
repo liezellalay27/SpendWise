@@ -11,6 +11,8 @@ SpendWise is an Android Kotlin MVP for tracking a budget cycle and calculating a
 - Safe-to-spend-today calculation
 - Low-balance warning
 - Local persistence through `SharedPreferences`
+- Full user-scoped transaction history, cached locally and refreshed from Supabase
+- Configurable, user-scoped emergency-fund milestones (default PHP 10,000 and PHP 20,000)
 
 ## Open the project
 
@@ -35,6 +37,8 @@ safe to spend today =
 
 All values are stored as integer cents in the ViewModel and persistence layer to avoid floating-point money calculations.
 
+Budget-cycle dates are calendar dates in the fixed `Asia/Manila` timezone, independent of the device timezone. The Material date picker represents selected dates as UTC-midnight timestamps; the app converts those timestamps in UTC to avoid shifting the selected day. Cycle start and end dates are both inclusive, so selecting the same start and end date creates a valid one-day cycle.
+
 ## Next milestones
 
 1. Add a first-run setup screen for daily, weekly, and monthly cycles.
@@ -46,6 +50,11 @@ All values are stored as integer cents in the ViewModel and persistence layer to
 ## Supabase authentication setup
 
 The Android app uses Supabase Auth for email/password sign-up and login. Keep the project URL and publishable key in the ignored `local.properties` file:
+
+The app encrypts saved access and refresh tokens with an AES-GCM key held by
+Android Keystore. Authentication preferences are excluded from cloud backup and
+device transfer. Existing sessions in the former unencrypted preference file are
+migrated on launch and then removed from that file.
 
 ```properties
 SUPABASE_URL=https://your-project-ref.supabase.co
@@ -76,7 +85,7 @@ This usually means the emulator clock or its trusted certificate store is stale.
 
 ## Supabase database tables
 
-Run [001_initial_schema.sql](./supabase/migrations/001_initial_schema.sql) in the Supabase **SQL Editor**. It creates:
+Run the SQL files in `supabase/migrations/` in numeric order in the Supabase **SQL Editor**. The migrations create:
 
 - `profiles`
 - `budget_cycles`
@@ -87,7 +96,11 @@ Run [001_initial_schema.sql](./supabase/migrations/001_initial_schema.sql) in th
 - `alerts`
 - `cycle_reports`
 
+Migration `003_emergency_fund_milestones.sql` adds the user's emergency-fund goals
+to `budget_cycles`, with PHP 10,000 and PHP 20,000 defaults for existing and new cycles.
+
 The migration also creates a profile automatically when a Supabase Auth user signs up and enables Row Level Security so users can access only their own records.
+The initial schema can be rerun safely: it replaces its owner policies and adds missing ownership/date/allocation constraints. Existing records that violate the new constraints must be corrected before those constraints can be applied.
 
 The app asks for the user's name during sign-up and sends it as `display_name` metadata. Login continues to use email and password.
 
@@ -101,14 +114,52 @@ actions are persisted to the matching Supabase tables:
 - Expenses -> `expenses`
 - Added income -> `income_transactions`
 - Extra budgets -> `extra_budgets`
-- Automatic and manual savings -> `emergency_fund_transactions`
+- Automatic savings allocations -> `income_transactions`
+- Manual savings contributions -> `emergency_fund_transactions`
+- Emergency-fund milestones -> `budget_cycles.emergency_fund_milestones_cents`
 
 The app keeps a user-scoped `SharedPreferences` cache and synchronizes it when the
 authenticated shell opens or when **Sync with backend** is pressed. Existing data
 from the previous single-user cache is migrated once to the first signed-in user.
+Financial writes, resets, and refreshes are serialized. If a write response is
+uncertain, the app records that reconciliation is required and refreshes Supabase
+before accepting another write.
+The Activity screen loads paginated transaction records for the signed-in user,
+keeps a local history cache across restarts, and refreshes that cache during sync.
 The old
 `backend/` Spring Boot project is still an in-memory API prototype and is not the
 source of truth for Supabase data.
 
 Manual savings are available from the **Savings** tab. They reduce the available
 budget balance and create a `CONTRIBUTION` transaction in the emergency fund.
+
+Automatic savings allocations are recorded on their income transaction. Resetting
+the current cycle atomically removes its expenses, income (including those
+allocations), and extra budgets from Supabase; manual emergency-fund contributions
+and the cycle's budget settings remain.
+
+## QA / device verification
+
+Run this checklist on an emulator or physical device using a test Supabase project:
+
+- Apply `supabase/migrations/001_initial_schema.sql` and then
+  `002_reset_current_cycle.sql` and `003_emergency_fund_milestones.sql` in numeric order.
+  Back up production data and
+  test the migration on staging first; correct any existing rows that violate
+  the new constraints before applying. Confirm the reset RPC is installed.
+- Add `spendwise://auth/callback` to Supabase's allowed redirect URLs. Sign up
+  with email confirmation and test the callback with SpendWise already running
+  (warm start) and after force-stopping/reopening it (cold start).
+- Add PHP 10,000 income with the default 10% allocation; verify the emergency
+  fund grows by PHP 1,000 and spendable balance by PHP 9,000. Add several
+  transaction types, sync, restart, and verify Activity history persists in
+  order. Sign in as a second test user and confirm histories remain separate.
+- Submit blank, zero, malformed, and over-balance amounts and an invalid budget
+  range. Confirm field errors appear and the relevant dialog stays open; verify
+  a rejected budget save also leaves its dialog open.
+- Set a cycle date, change the device timezone, and confirm cycle boundaries
+  and `days remaining` still follow `Asia/Manila`.
+- Let an access token expire and verify refresh succeeds; then sign out and
+  confirm the session is cleared. Reset the active cycle and verify Supabase
+  removes its expenses, income/automatic allocations, and extra budgets while
+  preserving manual emergency-fund contributions and cycle settings.
