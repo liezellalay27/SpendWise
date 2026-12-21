@@ -10,6 +10,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.spendwise.app.ui.theme.SpendWiseTheme
 
 class MainActivity : ComponentActivity() {
     private lateinit var authModel: AuthViewModel
@@ -28,8 +29,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleAuthIntent(intent: Intent?) {
-        if (intent?.data?.scheme == "spendwise") {
-            authModel.handleAuthCallback(intent.data!!)
+        val uri = intent?.data ?: return
+        if (uri.scheme == "spendwise" && uri.host == "auth" && uri.path == "/callback") {
+            authModel.handleAuthCallback(uri)
+            intent.data = null
+            setIntent(intent)
         }
     }
 }
@@ -52,9 +56,4 @@ private fun SpendWiseApp(
             AuthScreen(authModel)
         }
     }
-}
-
-@Composable
-private fun SpendWiseTheme(content: @Composable () -> Unit) {
-    MaterialTheme(content = content)
 }

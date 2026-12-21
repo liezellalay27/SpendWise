@@ -15,8 +15,12 @@ data class AuthRequest(
 data class AuthResponse(
     val access_token: String? = null,
     val refresh_token: String? = null,
+    val expires_in: Long? = null,
+    val expires_at: Long? = null,
     val user: AuthUser? = null
 )
+
+data class RefreshTokenRequest(val refresh_token: String)
 
 data class AuthUser(
     val id: String? = null,
@@ -39,6 +43,13 @@ interface SupabaseAuthService {
         @Query("grant_type") grantType: String = "password",
         @Query("apikey") apiKey: String,
         @Body request: AuthRequest
+    ): AuthResponse
+
+    @POST("auth/v1/token")
+    suspend fun refresh(
+        @Query("grant_type") grantType: String = "refresh_token",
+        @Query("apikey") apiKey: String,
+        @Body request: RefreshTokenRequest
     ): AuthResponse
 }
 
@@ -70,6 +81,12 @@ object SupabaseAuthApi {
 
     suspend fun signIn(email: String, password: String): AuthResponse =
         service.signIn(apiKey = BuildConfig.SUPABASE_ANON_KEY, request = AuthRequest(email, password))
+
+    suspend fun refresh(refreshToken: String): AuthResponse =
+        service.refresh(
+            apiKey = BuildConfig.SUPABASE_ANON_KEY,
+            request = RefreshTokenRequest(refreshToken)
+        )
 
     const val AUTH_CALLBACK_URI = "spendwise://auth/callback"
 }
